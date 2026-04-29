@@ -5,13 +5,9 @@
 *.h5
 *.hdf5
 
-# Model weights
-*.pt
-*.pth
-*.ckpt
-
 # Output directories
 outputs/
+improved_results/
 results/
 
 # Python cache
@@ -44,3 +40,7 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Generated figures (keep source, not outputs)
+*.png
+*.pdf

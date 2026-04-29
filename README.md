@@ -1,10 +1,10 @@
-# SCYLV-CNN3D: Hyperspectral Detection of Sugarcane Yellow Leaf Virus Using 3D Convolutional Neural Networks
+# SCYLV-RF: Ensemble Machine Learning Pipeline for Sugarcane Yellow Leaf Virus Detection from Hyperspectral Imagery
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-red.svg)](https://pytorch.org/)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.2+-orange.svg)](https://scikit-learn.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Official implementation of the SCYLV detection framework described in:
+Official implementation of the SCYLV ensemble detection framework described in:
 
 > **[Your Paper Title Here]**
 > [Your Name(s)], [Journal Name], [Year].
@@ -14,57 +14,41 @@ Official implementation of the SCYLV detection framework described in:
 
 ## Overview
 
-This repository provides a patch-based 3D Convolutional Neural Network (3D-CNN) pipeline for detecting **Sugarcane Yellow Leaf Virus (SCYLV)** from UAV-acquired hyperspectral imagery. The framework adapts the plant-level classification approach introduced by PLCNet ([Zhang et al., 2025](https://doi.org/10.3390/rs17162882)) to a new crop–disease context, with several methodological extensions focused on rigorous evaluation and reproducibility.
+This repository provides a **Random Forest–based ensemble detection pipeline** for identifying **Sugarcane Yellow Leaf Virus (SCYLV)** from UAV-acquired hyperspectral imagery. The pipeline implements a comprehensive set of methodological improvements over baseline approaches, including enhanced spectral–spatial feature engineering, robust cross-validation, calibrated ensemble classification, and cultivar-stratified bias analysis.
+
+This script complements the 3D-CNN approach in [`scylv_cnn3d_patches.py`](https://github.com/YOUR_USERNAME/scylv-cnn3d-hyperspectral) by providing an interpretable, classical machine learning alternative that does not require GPU hardware.
 
 **Key features:**
 
-- **3D-CNN backbone** — simultaneous spectral–spatial feature extraction from hyperspectral patches `(1 × D × H × W)`
-- **File-level aggregation** — patch probabilities are averaged per hyperspectral file, yielding one prediction per plant sample
-- **Lock-box test evaluation** — train/val/test split is performed at the file level *before* any preprocessing, preventing data leakage
-- **MCC-guided HPO** — hyperparameter optimization via random search with k-fold cross-validation, using Matthews Correlation Coefficient (MCC) as the selection criterion
-- **MCC-optimized threshold** — decision threshold is tuned on out-of-fold validation predictions and fixed before test evaluation
-- **Concordant label strategy** — only samples where PCR and immunoblot (TBIA) labels agree are used for training and evaluation
-- **Reproducibility** — full deterministic seeding (Python, NumPy, PyTorch, cuDNN)
-
----
-
-## Methodological Relationship to PLCNet
-
-This work extends the 3D-CNN hyperspectral disease detection paradigm introduced by PLCNet for sweetpotato virus disease (SPVD). The main differences are summarized below:
-
-| Aspect | PLCNet (Zhang et al., 2025) | This work |
-|---|---|---|
-| Target disease / crop | SPVD / Sweetpotato | SCYLV / Sugarcane |
-| Label source | Field expert annotation | Concordant PCR + TBIA |
-| Post-processing | Connected-component + majority voting | File-level mean patch probability |
-| Primary metric | Overall Accuracy, Macro F1 | MCC (Chicco & Jurman, 2020) |
-| HPO strategy | Not reported | Random search + k-fold CV |
-| Test set strategy | 70/30 pixel split | File-level stratified lock-box |
-| Decision threshold | Default 0.5 | Optimized on trainval OOF by MCC |
+- **Ensemble classifier** — soft-voting combination of Random Forest, SVM, and Logistic Regression with isotonic probability calibration
+- **Concordant label strategy** — only samples where PCR and immunoblot (TBIA) results agree are used for training
+- **Enhanced spectral–spatial features** — 40+ hand-crafted features including vegetation indices, spectral derivatives, red-edge analysis, spatial gradients, NDVI heterogeneity statistics, and viral patch detection via connected-component analysis
+- **Class balancing** — selectable SMOTE, ADASYN, or SMOTETomek oversampling strategies
+- **Robust cross-validation** — repeated stratified k-fold with cultivar-aware stratification (`cultivar × class` labels)
+- **F1-optimized threshold** — decision threshold tuned on cross-validated out-of-fold predictions
+- **Cultivar bias analysis** — Mann–Whitney U test to detect inter-cultivar prediction bias
+- **Comprehensive outputs** — JSON analysis report, prediction CSV, ROC/PR curves, and a 6-panel publication-ready figure (PNG + PDF at 300 dpi)
 
 ---
 
 ## Repository Structure
 
 ```
-scylv-cnn3d-hyperspectral/
-├── scylv_cnn3d_patches.py     # Main script (model, dataset, training, evaluation)
-├── requirements.txt           # Python dependencies
-├── LICENSE                    # MIT license
-└── README.md                  # This file
+scylv-rf-hyperspectral/
+├── SCYLV_RF_Predi_v2_STANDALONE.py   # Main pipeline script
+├── requirements.txt                   # Python dependencies
+├── LICENSE                            # MIT license
+└── README.md                          # This file
 ```
 
 ### Output directory structure (created automatically)
 
 ```
 outputs/
-├── configs/       # Best HPO config JSON per cultivar
-├── models/        # Saved .pt model weights
-├── plots/         # ROC and Precision-Recall curves (PNG)
-├── preds/         # Per-file predictions (CSV)
-├── splits/        # Train/val/test file assignments (CSV)
-├── tables/        # Metrics, HPO trial summaries, classification reports
-└── logs/          # (reserved)
+├── improved_predictions.csv           # Per-sample predictions with confidence scores
+├── comprehensive_analysis.json        # Full analysis report (CV results, bias, threshold)
+├── comprehensive_analysis.png         # 6-panel summary figure (300 dpi)
+└── comprehensive_analysis.pdf         # Vector version of summary figure
 ```
 
 ---
@@ -72,8 +56,7 @@ outputs/
 ## Requirements
 
 - Python ≥ 3.8
-- PyTorch ≥ 2.0 (CPU or CUDA)
-- See `requirements.txt` for full list
+- No GPU required (CPU only)
 
 Install dependencies:
 
@@ -81,33 +64,50 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
+> **Note:** `scikit-image` is optional. If unavailable, spatial patch analysis features (connected-component-based viral pattern detection) will be disabled and set to zero. All other features remain unaffected.
+
 ---
 
 ## Data Format
 
 ### CSV file (`--csv`)
 
-Must contain the following columns (flexible naming — see mapping logic in code):
+Two formats are supported and auto-detected:
+
+**Standard format** (preferred):
 
 | Column | Description |
 |---|---|
-| `cultivar` | Cultivar identifier (integer; currently supports `299` and `885`) |
-| `file_name` | Sample identifier (stem of the `.npz` filename, without extension) |
-| `pcr` | PCR result: `positive` / `negative` (or `1`/`0`, `yes`/`no`, etc.) |
-| `tbia` | Immunoblot result: same encoding as `pcr` |
+| `file_name` | Sample identifier (stem of `.npz` filename, no extension) |
+| `pcr` | PCR result: `positive` / `negative` |
+| `tbia` | Immunoblot result: `positive` / `negative` |
+| `cultivar` | Cultivar identifier (integer, e.g. `299`, `885`) |
 
-Only samples where `pcr` and `tbia` agree are used (concordant label strategy).
+**Legacy format** (auto-converted):
+
+| Column | Maps to |
+|---|---|
+| `File Name` | `file_name` |
+| `Gel` | `pcr` |
+| `Immuno Blot Result` | `tbia` |
+| `Cultivar` | `cultivar` |
+
+**Label encoding** — accepted values for `pcr` / `tbia`:
+`positive`, `negative`, `pos`, `neg`, `1`, `0`, `yes`, `no`, `true`, `false`
+
+Samples where `pcr == tbia` (concordant) are used for training. Samples with missing PCR, missing TBIA, or discordant results are treated as unknowns and receive predictions only.
 
 ### NPZ files (`--npz_dir`)
 
-One `.npz` file per sample, named `{file_name}.npz`. Each file must contain:
+One `.npz` file per sample, named `{file_name}.npz`, containing:
 
 | Key (flexible) | Shape | Description |
 |---|---|---|
-| `cube` / `reflectance` / `data` / `X` / `img` | `(H, W, B)` | Hyperspectral reflectance cube |
-| `wavelengths` / `wl` / `lambda` / `bands` | `(B,)` | Wavelength vector (nm) |
+| `reflectance` / `cube` / `data` / `img` | `(H, W, B)` | Hyperspectral reflectance cube |
+| `wavelengths` / `wl` | `(B,)` | Wavelength vector (nm) |
+| `corrected_roi` / `leaf_roi` / `roi` / `mask` | `(H, W)` bool | Leaf region-of-interest mask |
 
-If wavelength keys are absent, band indices `0…B-1` are used. Samples with mismatched wavelength grids relative to the train set are automatically excluded.
+If no ROI mask is found, the entire spatial extent is used (all pixels). A minimum of 10 valid leaf pixels is required per sample.
 
 ---
 
@@ -116,7 +116,7 @@ If wavelength keys are absent, band indices `0…B-1` are used. Samples with mis
 ### Basic run
 
 ```bash
-python scylv_cnn3d_patches.py \
+python SCYLV_RF_Predi_v2_STANDALONE.py \
   --csv samples.csv \
   --npz_dir path/to/npz_files \
   --outdir outputs
@@ -125,91 +125,104 @@ python scylv_cnn3d_patches.py \
 ### Full options
 
 ```bash
-python scylv_cnn3d_patches.py \
+python SCYLV_RF_Predi_v2_STANDALONE.py \
   --csv samples.csv \
   --npz_dir path/to/npz_files \
   --outdir outputs \
-  --test_frac 0.2 \        # Fraction of files held out as lock-box test
-  --kfold 5 \              # Number of CV folds for HPO
-  --hpo_trials 12 \        # Number of random HPO configurations to try
-  --epochs 30 \            # Max training epochs per fold
-  --patience 6 \           # Early stopping patience (epochs)
-  --batch_size 8 \
-  --spectral_window 204 \  # Number of bands to use (centered slice)
-  --band_stride 1 \        # Spectral downsampling stride
-  --seed 42
+  --balance smote          # smote | adasyn | smotetomek | none
 ```
 
-### Hyperparameter search space
+| Argument | Default | Description |
+|---|---|---|
+| `--csv` | required | Path to sample metadata CSV |
+| `--npz_dir` | required | Directory containing `.npz` hyperspectral files |
+| `--outdir` | `./improved_results` | Output directory |
+| `--balance` | `smote` | Class balancing strategy |
 
-| Parameter | Options |
+---
+
+## Feature Engineering
+
+The pipeline extracts **40+ features** per sample, organized in 8 groups:
+
+| Group | Features |
 |---|---|
-| `patch_size` | 24, 32, 40 |
-| `patches_per_cube` | 32, 64, 96 |
-| `lr` | 1e-4, 3e-4, 1e-3 |
-| `weight_decay` | 0.0, 1e-4, 3e-4 |
-| `dropout` | 0.2, 0.3, 0.4 |
-| `augment` | True (p=0.67), False (p=0.33) |
+| **Basic spectral** | Mean reflectance at blue (450 nm), green (550 nm), red (670 nm), red-edge (720 nm), NIR (800 nm) |
+| **Vegetation indices** | NDVI, GNDVI, RENDVI, PSRI, CRI, SR |
+| **Spectral derivatives** | Mean and std of 1st and 2nd spectral derivatives |
+| **Red-edge analysis** | Red-edge slope (max gradient), red-edge amplitude |
+| **Heterogeneity** | Spectral CV, pixel-level std/CV, NDVI spatial std/CV/range/skewness/kurtosis, NDVI percentiles (p10, p25, p75, p90), IQR |
+| **Spatial gradients** | Mean/std/max gradient magnitude in red and NIR bands |
+| **Viral patch detection** | Stressed pixel fraction (bottom-quartile NDVI), number of stressed patches, mean and max patch area (via connected-component analysis) |
+| **ROI quality** | Leaf pixel count, ROI coverage fraction |
 
-The configuration with the highest mean MCC across CV folds is selected for final training.
+After extraction, features are standardized (`StandardScaler`) and the top 50 most discriminative features are selected via ANOVA F-score (`SelectKBest`).
 
 ---
 
 ## Model Architecture
 
 ```
-Input: (batch, 1, D, patch_size, patch_size)
+Raw features (40+)
   │
-  ├─ Conv3d(1→8, k=3, p=1) → BatchNorm3d → ReLU → MaxPool3d(2)
-  ├─ Conv3d(8→16, k=3, p=1) → BatchNorm3d → ReLU → MaxPool3d(2)
-  ├─ Conv3d(16→32, k=3, p=1) → BatchNorm3d → ReLU → MaxPool3d(2)
-  ├─ AdaptiveAvgPool3d(1,1,1) → Flatten
-  ├─ Dropout(p)
-  └─ Linear(32 → 2)  →  softmax → P(SCYLV-positive)
+  ├─ StandardScaler
+  ├─ Class balancing (SMOTE / ADASYN / SMOTETomek)
+  ├─ SelectKBest (ANOVA F, k=50)
+  │
+  ├─ Soft-voting ensemble:
+  │     ├─ RandomForest (n=300, max_depth=15, balanced weights)
+  │     ├─ SVM (RBF kernel, C=1.0, balanced weights, probability=True)
+  │     └─ LogisticRegression (C=1.0, balanced weights)
+  │
+  ├─ CalibratedClassifierCV (isotonic, cv=3)
+  │
+  └─ Threshold optimization (F1-maximizing, on OOF CV predictions)
+        └─ Final binary prediction
 ```
-
-Training uses **AdamW** with **class-weighted cross-entropy** (inverse frequency) to handle class imbalance, and **early stopping** monitored on file-level validation MCC.
 
 ---
 
 ## Evaluation Protocol
 
-Following [Chicco (2017)](https://doi.org/10.1186/s13040-017-0155-3):
+- **Concordant label strategy** — labels derived only from samples where PCR and TBIA agree, reducing label noise
+- **Repeated stratified k-fold** — 5 splits × 3 repeats, stratified on `cultivar × class` combinations to avoid cultivar imbalance across folds
+- **F1-optimized threshold** — grid search over [0.10, 0.90] on cross-validated probability estimates; threshold fixed before any test evaluation
+- **Cultivar bias test** — Mann–Whitney U test comparing predicted probabilities between cultivars
+- **Confidence scoring** — `max(p, 1−p)` yields mutually exclusive high / medium / low confidence bins (>0.8 / 0.6–0.8 / ≤0.6)
 
-1. **Lock-box split** — test files are separated *before* any preprocessing or wavelength filtering (Tip 2)
-2. **k-fold CV on trainval** — GroupKFold by file prevents patch-level data leakage across folds (Tip 7)
-3. **MCC as primary metric** — selected over accuracy or F1 for its robustness to class imbalance (Tip 8)
-4. **Threshold optimization** — decision boundary tuned on out-of-fold predictions, fixed before test (Tip 8)
-5. **Class weighting** — computed from training files only, not from the full dataset (Tip 5)
-6. **Full deterministic seeding** — Python, NumPy, PyTorch, and cuDNN (Tip 10)
-
-**Reported metrics:** MCC, Cohen's Kappa, Balanced Accuracy, ROC-AUC, PR-AUC (Average Precision), TP/FP/TN/FN, and per-class classification report.
+**Reported metrics:** Accuracy, Precision, Recall, F1, MCC, ROC-AUC (mean ± std across CV folds).
 
 ---
 
 ## Outputs
 
-After a full run, the following files are generated per cultivar (e.g., cultivar `299`):
-
 | File | Description |
 |---|---|
-| `tables/cultivar_299_CNN3D_HPO_trials_summary.csv` | MCC mean ± std for all HPO trials |
-| `configs/cultivar_299_CNN3D_BEST_config.json` | Best HPO configuration |
-| `tables/cultivar_299_CNN3D_HPOtrialN_CV_folds_metrics.csv` | Per-fold metrics for each trial |
-| `preds/cultivar_299_CNN3D_TRAINVAL_OOF_preds.csv` | Out-of-fold predictions on trainval |
-| `models/cultivar_299_CNN3D_FINAL_trainval.pt` | Final trained model weights |
-| `preds/cultivar_299_CNN3D_TEST_preds.csv` | Test set predictions |
-| `tables/cultivar_299_CNN3D_TEST_metrics.csv` | Final test metrics |
-| `tables/cultivar_299_CNN3D_TEST_report.txt` | Classification report + confusion matrix |
-| `plots/cultivar_299_CNN3D_TEST_ROC.png` | ROC curve |
-| `plots/cultivar_299_CNN3D_TEST_PR.png` | Precision-Recall curve |
-| `splits/cultivar_299_CNN3D_lockbox_split.csv` | Train/val/test file assignment |
+| `improved_predictions.csv` | Per-sample: predicted label, probability, confidence score |
+| `comprehensive_analysis.json` | Full structured report: CV results, confidence analysis, cultivar bias, threshold sensitivity, model–lab test comparison, temporal patterns |
+| `comprehensive_analysis.png` | 6-panel figure: confidence distribution, predictions by cultivar, threshold sensitivity, probability distributions, TBIA vs model, CV results |
+| `comprehensive_analysis.pdf` | Vector version of the figure |
+
+---
+
+## Relationship to the 3D-CNN Script
+
+This repository is a companion to [`scylv_cnn3d_patches.py`](https://github.com/YOUR_USERNAME/scylv-cnn3d-hyperspectral). The two scripts represent complementary approaches to the same SCYLV detection problem:
+
+| Aspect | This script (RF ensemble) | CNN3D script |
+|---|---|---|
+| Model type | Ensemble (RF + SVM + LR) | 3D Convolutional Neural Network |
+| Input | Hand-crafted spectral–spatial features | Raw hyperspectral patches |
+| GPU required | No | Optional (recommended) |
+| Interpretability | High (feature importances) | Lower (deep features) |
+| Primary metric | F1 (threshold-optimized) | MCC (threshold-optimized) |
+| Cross-validation | Repeated stratified k-fold | GroupKFold (file-level) |
 
 ---
 
 ## Citation
 
-If you use this code in your research, please cite our paper and the foundational works below:
+If you use this code in your research, please cite our paper and the relevant foundational works:
 
 **This work:**
 ```bibtex
@@ -222,7 +235,7 @@ If you use this code in your research, please cite our paper and the foundationa
 }
 ```
 
-**PLCNet (architectural basis):**
+**PLCNet (hyperspectral disease detection framework):**
 ```bibtex
 @article{zhang2025plcnet,
   author  = {Zhang, Qiaofeng and Wang, Wei and Su, Han and Yang, Gaoxiang and
@@ -237,18 +250,8 @@ If you use this code in your research, please cite our paper and the foundationa
 }
 ```
 
-**MCC best-practice guidelines:**
+**MCC and classification metrics:**
 ```bibtex
-@article{chicco2017,
-  author  = {Chicco, Davide},
-  title   = {Ten quick tips for machine learning in computational biology},
-  journal = {BioData Mining},
-  volume  = {10},
-  pages   = {35},
-  year    = {2017},
-  doi     = {10.1186/s13040-017-0155-3}
-}
-
 @article{chicco2020mcc,
   author  = {Chicco, Davide and Jurman, Giuseppe},
   title   = {The advantages of the {Matthews} correlation coefficient ({MCC})
@@ -258,6 +261,19 @@ If you use this code in your research, please cite our paper and the foundationa
   pages   = {6},
   year    = {2020},
   doi     = {10.1186/s12864-019-6413-7}
+}
+```
+
+**SMOTE (class imbalance):**
+```bibtex
+@article{chawla2002smote,
+  author  = {Chawla, Nitesh V. and Bowyer, Kevin W. and Hall, Lawrence O. and Kegelmeyer, W. Philip},
+  title   = {{SMOTE}: Synthetic Minority Over-sampling Technique},
+  journal = {Journal of Artificial Intelligence Research},
+  volume  = {16},
+  pages   = {321--357},
+  year    = {2002},
+  doi     = {10.1613/jair.953}
 }
 ```
 
@@ -271,4 +287,4 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 ## Acknowledgements
 
-The 3D-CNN architecture and hyperspectral patch classification strategy are adapted from PLCNet (Zhang et al., 2025), published under CC BY 4.0. We thank the authors for making their methodology openly available.
+The spectral–spatial feature engineering and hyperspectral disease detection framework are inspired by PLCNet (Zhang et al., 2025), published under CC BY 4.0. Class balancing uses the [imbalanced-learn](https://imbalanced-learn.org/) library (Lemaître et al., 2017).
